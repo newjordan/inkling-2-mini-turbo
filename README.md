@@ -2,7 +2,7 @@
 
 ![Inkling-2-Mini Turbo](media/inkling2_turbo_hero.jpg)
 
-**OmniSpace Technologies** · [Hugging Face Model & 19.77 GB DGX Spark Core](https://huggingface.co/Frosty40/Inkling-2-Mini-Turbo) · [DGX Spark `gb10` Branch](https://huggingface.co/Frosty40/Inkling-2-Mini-Turbo/tree/gb10) · [Base Model: `thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · `Apache-2.0`
+**OmniSpace Technologies** · [Hugging Face Model & 19.77 GB DGX Spark Core](https://huggingface.co/Frosty40/Inkling-2-Mini-Turbo) · [Base Model: `thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) · `Apache-2.0`
 
 Inkling-2-Mini Turbo is a target-lossless Blackwell (`sm_120` and `sm_121`) serving recipe for Thinking Machines Lab's [`Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) on [Hyperflare](https://github.com/local-inference-lab/hyperflare-recipes) and the [Helios `flare`](https://github.com/NVIDIA/hyperflare-inference) runtime.
 
@@ -27,13 +27,13 @@ Requires an NVIDIA Blackwell GPU (`sm_120` or `sm_121`) with native NVFP4/MXFP8 
 
 ## How to run
 
-### Option A. Ready-to-run DGX Spark (`GB10`, `sm_121`) compiled core (`~19 GiB`)
+### Option A. Ready-to-run DGX Spark (`GB10`, `sm_121`) compiled core (`~19.8 GB`)
 
-DGX Spark owners can download the pre-exported Flare core directly from the [`gb10` branch](https://huggingface.co/Frosty40/Inkling-2-Mini-Turbo/tree/gb10) (unmodified `thinkingmachines/Inkling-2-Mini` weights + precompiled `sm_121` kernels and CUDA graphs) and boot in **~14 seconds** without running `ignition export`:
+This repository's `main` branch (and `--revision gb10`) includes the pre-exported DGX Spark Flare core (`model.safetensors`, `deployments/gb10-tp1/`, `weights/`, and `publisher.json` — unmodified `thinkingmachines/Inkling-2-Mini` weights + precompiled `sm_121` kernels and CUDA graphs). DGX Spark owners can download and boot in **~14 seconds** without running `ignition export`:
 
 ```bash
 pip install -U huggingface_hub
-hf download Frosty40/Inkling-2-Mini-Turbo --revision gb10 --local-dir ./inkling2-gb10
+hf download Frosty40/Inkling-2-Mini-Turbo --local-dir ./inkling2-gb10
 
 flare run ./inkling2-gb10 \
   --offline \
@@ -56,7 +56,7 @@ flare run ./inkling2-gb10 \
 
 ### 1. Apply both patches to the pinned upstream revisions
 
-Clone this repository and apply both patches to the pinned upstream revisions:
+Clone the lightweight patches repo from [GitHub](https://github.com/newjordan/inkling-2-mini-turbo) (or fetch `patches/*` from this repo) and apply both patches to the pinned upstream revisions:
 
 ```bash
 git clone https://github.com/newjordan/inkling-2-mini-turbo.git inkling2-turbo
