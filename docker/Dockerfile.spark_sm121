@@ -1,0 +1,35 @@
+# Isolated ARM64 (DGX Spark GB10 / sm_121) Private Pre-Release Hyperflare Runtime
+# Built cleanly on locally cached NGC PyTorch 26.02 (aarch64 + CUDA 13.1 devel).
+FROM nvcr.io/nvidia/pytorch:26.02-py3
+
+COPY runtime-io /opt/runtime-io
+COPY build_hyperflare_runtime.sh /opt/build_hyperflare_runtime.sh
+COPY frontier_v6_exact_sm12x.patch /opt/patches/frontier_v6_exact_sm12x.patch
+COPY prompts_dev.jsonl /opt/eval/prompts_dev.jsonl
+COPY prompts_heldout_v1.jsonl /opt/eval/prompts_heldout_v1.jsonl
+COPY bench_client.py /opt/eval/bench_client.py
+COPY rolling_bench.py /opt/eval/rolling_bench.py
+
+RUN ln -sf /usr/lib/aarch64-linux-gnu/libibverbs.so.1 /usr/lib/aarch64-linux-gnu/libibverbs.so && ldconfig
+RUN bash /opt/build_hyperflare_runtime.sh
+
+# Pre-create clean patched worktree alongside pristine Stock c79199b1 so private A/B runs share 100% identical runtime!
+RUN cp -a /opt/hyperflare-recipes /opt/hyperflare-recipes-v6 && \
+    cd /opt/hyperflare-recipes-v6 && \
+    git apply --whitespace=error /opt/patches/frontier_v6_exact_sm12x.patch && \
+    /opt/hyperflare-recipes/.venv/bin/python -m py_compile \
+      hyperflare_recipes/components/causal_convolution.py \
+      hyperflare_recipes/components/parallel_draft.py \
+      hyperflare_recipes/components/recurrent_proposal.py \
+      hyperflare_recipes/components/situ_experts.py \
+      hyperflare_recipes/recipes/inkling2/attention.py \
+      hyperflare_recipes/recipes/inkling2/bootstrap.py \
+      hyperflare_recipes/recipes/inkling2/decoder.py \
+      hyperflare_recipes/recipes/inkling2/dspark.py \
+      hyperflare_recipes/recipes/inkling2/loop.py \
+      hyperflare_recipes/recipes/inkling2/mini_decoder.py \
+      hyperflare_recipes/recipes/inkling2/residual.py \
+      hyperflare_recipes/recipes/inkling2/vocabulary.py
+
+ENV PATH="/opt/hyperflare-recipes/.venv/bin:/usr/local/bin:/usr/local/cuda/bin:${PATH}"
+WORKDIR /opt/hyperflare-recipes-v6

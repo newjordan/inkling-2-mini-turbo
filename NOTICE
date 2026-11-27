@@ -1,0 +1,26 @@
+Inkling-2-Mini Turbo
+Copyright 2026 OmniSpace Technologies
+
+Licensed under the Apache License, Version 2.0.
+See LICENSE for the full license text.
+
+Upstream attributions
+=====================
+
+Inkling-2-Mini
+--------------
+Base model weights are unmodified Thinking Machines Lab Inkling-2-Mini:
+https://huggingface.co/thinkingmachines/Inkling-2-Mini
+Revision: ed40e7da625f594fc9c4990f5f66be24873c22d7
+Licensed under the Apache License, Version 2.0.
+
+Hyperflare Recipes & Flare Inference Engine
+-------------------------------------------
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+Copyright 2026 Flare community contributors
+https://github.com/local-inference-lab/hyperflare-recipes (revision c79199b126302051e21cbe1467f73af2ebb805c1)
+https://github.com/NVIDIA/hyperflare-inference (revision 84ac035cf381c831fa5a4c93e8b34010845c551e)
+Licensed under the Apache License, Version 2.0.
+
+The patches in patches/ and runtime-io/ modify files from the above repositories
+and retain all upstream copyright and attribution notices.

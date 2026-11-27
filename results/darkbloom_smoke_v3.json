@@ -1,0 +1,304 @@
+{
+  "base": "http://127.0.0.1:8001/v1",
+  "ledger_pages": "angelX/cockpit/book (connected_primary.book, z_brevity.book)",
+  "request": {
+    "brevity_system": true,
+    "book_intro": true
+  },
+  "label": "single-sample smoke numbers: one run each, not a benchmark",
+  "model": "inkling-2-mini",
+  "models": {
+    "object": "list",
+    "data": [
+      {
+        "id": "inkling-2-mini",
+        "object": "model",
+        "created": 1795708375,
+        "owned_by": "local",
+        "root": "Inkling-2-Mini",
+        "parent": null,
+        "max_model_len": 1048576,
+        "permission": [
+          {
+            "id": "modelperm-1795708375-0",
+            "object": "model_permission",
+            "created": 1795708375,
+            "allow_create_engine": false,
+            "allow_sampling": true,
+            "allow_logprobs": true,
+            "allow_search_indices": false,
+            "allow_view": true,
+            "allow_fine_tuning": false,
+            "organization": "*",
+            "group": null,
+            "is_blocking": false
+          }
+        ],
+        "flare": {
+          "vocab_size": 200058,
+          "max_top_logprobs": 20,
+          "max_concurrency": 8,
+          "prefill_chunk_size": 16384,
+          "default_max_tokens": 1048576,
+          "sampling_defaults": {
+            "seed": 0,
+            "temperature": 1.0,
+            "top_p": 1.0,
+            "min_p": 0.0,
+            "repetition_penalty": 1.0,
+            "presence_penalty": 0.0,
+            "frequency_penalty": 0.0,
+            "top_k": -1
+          },
+          "thinking_token_budget": null,
+          "sampling_ranges": {
+            "temperature": null,
+            "top_k": null,
+            "top_p": null,
+            "min_p": null,
+            "repetition_penalty": null,
+            "presence_penalty": null,
+            "frequency_penalty": null
+          },
+          "max_images_per_prompt": 0,
+          "max_image_tokens_per_prompt": 0,
+          "image_feature_window_tokens": 0,
+          "max_image_tokens_per_image": 0,
+          "max_image_pixels": 0,
+          "max_image_bytes": 0,
+          "input_modalities": [
+            "text"
+          ],
+          "output_modalities": [
+            "text"
+          ]
+        }
+      }
+    ]
+  },
+  "cases": [
+    {
+      "mode": "stream",
+      "pass": true,
+      "hops": [
+        {
+          "status": 200,
+          "latency_s": 16.68,
+          "ttft_s": 16.3,
+          "prompt_tokens": 8475,
+          "completion_tokens": 949,
+          "cached_prompt_tokens": 0,
+          "finish_reason": "tool_calls",
+          "tool_calls": [
+            "read_file",
+            "read_file"
+          ],
+          "reads": [
+            {
+              "path": "ledger://\u280c\u280b",
+              "ok": true
+            },
+            {
+              "path": "ledger://\u280c\u281b",
+              "ok": true
+            }
+          ],
+          "provider": null,
+          "job_id": null,
+          "content_chars": 0,
+          "error": null,
+          "e2e_completion_tok_s": 56.9,
+          "decode_tok_s_after_first_token": 2509.4,
+          "prompt_tok_per_s_to_first_token": 520.0
+        },
+        {
+          "status": 200,
+          "latency_s": 32.32,
+          "ttft_s": 11.82,
+          "prompt_tokens": 8935,
+          "completion_tokens": 1745,
+          "cached_prompt_tokens": 320,
+          "finish_reason": "stop",
+          "tool_calls": [],
+          "reads": null,
+          "provider": null,
+          "job_id": null,
+          "content_chars": 3561,
+          "error": null,
+          "e2e_completion_tok_s": 54.0,
+          "decode_tok_s_after_first_token": 85.1,
+          "prompt_tok_per_s_to_first_token": 728.7
+        }
+      ],
+      "wall_s": 49.0,
+      "digest_chars": 3561,
+      "sections_found": [
+        "Task",
+        "Decisions",
+        "Files",
+        "Facts",
+        "OpenThreads",
+        "Entities"
+      ],
+      "digest": "## Task\nDiagnose and fix the tidewater ingest API rate limiter causing 429s after the nightly NTP resync (~02:00) and an ~3% over-quota batch-write case; also fix `retry_after` staleness, add regression tests, write up a changelog entry under 3.4.1. Do not touch plan limits (ops-owned).\n\n## Decisions\n- Use `time.monotonic()` in the limiter (not wall clock); health/flush/metrics exporter keep `time.time()` (want wall-clock timestamps).\n- Clamp `elapsed` to \u2265 0 as a second guard against negative intervals.\n- Per-bucket lock around refill+take instead of a global `Limiter.allow` lock; global lock rejected (702k calls vs 1.64M, p99 412\u00b5s vs 24.9\u00b5s, ~2.7x slower).\n- LRU eviction via `OrderedDict` (move_to_end on hit, popitem(last=False) on overflow) instead of `clear()`; never clear hot tenants.\n- Leave batch cost at flat 10 in middleware; it disagrees with docs (per-10-events, min 10) and Marco's 25 \u2014 flagged, not changed.\n- Bucket eviction change means `max_buckets` now actually bounds memory \u2014 noted in changelog.\n- Fix is not pushed/deployed; left as-is.\n\n## Files\n- `src/tidewater/ratelimit/limiter.py` \u2014 per-bucket `threading.Lock`; monotonic clock; `elapsed = max(0.0, ...)`; `OrderedDict` LRU eviction; `Bucket.deficit(cost)` added (refill under lock, compute deficit); `Limiter.retry_after` uses `deficit`.\n- `tests/ratelimit/test_retry_after.py` \u2014 new regression test: retry_after refills before computing deficit.\n- `CHANGELOG.md` \u2014 3.4.1 entry: monotonic refill, clamp, LRU eviction, retry_after fix, memory bound note.\n- `docs/rate-limits.md` \u2014 read only; says batch = one token per 10 events, min 10; not modified.\n\n## Facts\n- 02:00:00 ingest-03: chronyd stepped system clock back \u22129.874312s; `bucket_tokens` negative (~\u22129.8), recovering ~0.6/s; 1,204 rejections in 02:00:00\u201302:00:16; then 0 in the next 60s.\n- Three failing tests before fix: `test_concurrent_takes_never_overdraw` (103 vs 100), `test_clock_step_backwards_does_not_drain`, `test_eviction_keeps_hot_tenants`. All 51 tests pass after (44 pre-existing passed + 3 fixed + 1 new).\n- Bench (16 threads, 2000 tenants, 10s): before main@4be1c02 = 1,912,440 calls (191k/s), p50 3.1\u00b5s, p99 18.7\u00b5s, overdraw 2,817; after fix@9d0f7aa = 1,640,118 (164k/s), p50 3.8\u00b5s, p99 24.9\u00b5s, overdraw 0; \u221214.2% throughput, ~40x the busiest host peak (~4.1k req/s per March capacity review) \u2014 accepted.\n- Middleware hard-codes `cost = 10` for `/v2/batch`, `1` otherwise; `Limiter` created with `settings.rl_capacity` / `settings.rl_refill_per_sec`.\n- Branch `fix/limiter-monotonic`, commit `9d0f7aa`, not pushed/deployed.\n\n## OpenThreads\n- Batch-cost formula: middleware flat 10 vs docs \"one token per 10 events, minimum 10\" (Marco suggested 25) \u2014 flagged to Marco and Priya, unresolved; intentionally not changed.\n- Batch-cost question still open; no decision made.\n- Branch not pushed; nothing deployed.\n\n## Entities\n- `Bucket` \u2014 capacity, refill_per_sec, tokens, updated (monotonic), `_lock`; methods `refill`, `take`, `deficit`.\n- `Limiter` \u2014 `_buckets: OrderedDict[(tenant, route) \u2192 Bucket]`, `_lock`, `max_buckets=50_000` default; `allow`, `retry_after`.\n- `RateLimitMiddleware` \u2014 `Limiter.allow(tenant, route, cost)`, 429 with `Retry-After` header; cost 10 for `/v2/batch` else 1.\n- `tests/ratelimit/test_retry_after.py` \u2014 fake-clock test.\n- `chronyd`, `tidewater` service, ingest hosts (e.g. ingest-03), nightly NTP resync.\n- Tenants: acme-logistics, brightpath, northwind, kestrel-io, orchard-health.\n- People: Priya, Marco; config `config/plans.yaml` (ops-owned); `docs/rate-limits.md`."
+    },
+    {
+      "mode": "non-stream",
+      "pass": true,
+      "hops": [
+        {
+          "status": 200,
+          "latency_s": 16.3,
+          "ttft_s": null,
+          "prompt_tokens": 8477,
+          "completion_tokens": 843,
+          "cached_prompt_tokens": 320,
+          "finish_reason": "tool_calls",
+          "tool_calls": [
+            "read_file"
+          ],
+          "reads": [
+            {
+              "path": "ledger://\u280c\u280b\u280c\u281b",
+              "ok": true
+            }
+          ],
+          "provider": null,
+          "job_id": null,
+          "content_chars": 0,
+          "error": null,
+          "e2e_completion_tok_s": 51.7
+        },
+        {
+          "status": 200,
+          "latency_s": 39.35,
+          "ttft_s": null,
+          "prompt_tokens": 8899,
+          "completion_tokens": 2134,
+          "cached_prompt_tokens": 320,
+          "finish_reason": "stop",
+          "tool_calls": [],
+          "reads": null,
+          "provider": null,
+          "job_id": null,
+          "content_chars": 3258,
+          "error": null,
+          "e2e_completion_tok_s": 54.2
+        }
+      ],
+      "wall_s": 55.65,
+      "digest_chars": 3258,
+      "sections_found": [
+        "Task",
+        "Decisions",
+        "Files",
+        "Facts",
+        "OpenThreads",
+        "Entities"
+      ],
+      "digest": "## Task\nFix tidewater ingest API rate limiter: 429 bursts after nightly NTP resync, over-quota batch writes (a tenant got ~3% more batch writes), and note eviction/memory bound in the 3.4.1 changelog. Do not touch plan limits in config/plans.yaml (ops owns).\n\n## Decisions\n- Per-bucket lock (refill+check+decrement atomic) in `Bucket.take`, not a global limiter lock \u2014 global lock rejected: 2.7x slower (70,233/s vs 164,011/s), p99 412\u00b5s vs ~25\u00b5s.\n- Switch limiter to `time.monotonic()`; clamp negative `elapsed` to 0.0 as second guard. Wall-clock users unchanged: health.py, workers/flush.py, metrics/exporter.py.\n- LRU eviction via `OrderedDict` (popitem(last=False), move_to_end on hit) instead of `clear()`.\n- `retry_after` refills before computing deficit \u2014 new `Bucket.deficit(cost)` under lock; stale Retry-After flagged by user and fixed.\n- Batch cost left flat 10 (middleware); docs say \"one token per 10 events, minimum 10\" \u2014 flagged, not changed; product decision.\n- Changelog: 3.4.1 entry added; note eviction now bounds memory.\n\n## Files\n- `src/tidewater/ratelimit/limiter.py` \u2014 per-bucket lock, monotonic clock, elapsed clamp, OrderedDict LRU eviction, `Bucket.deficit()`; `Limiter.retry_after` uses it.\n- `tests/ratelimit/test_retry_after.py` \u2014 new test: retry_after refills before computing deficit (fake monotonic clock).\n- `CHANGELOG.md` \u2014 3.4.1 entry.\n- `docs/rate-limits.md` \u2014 read only; batch cost wording.\n- Branch `fix/limiter-monotonic`, commit 9d0f7aa \u2014 not pushed; nothing deployed.\n\n## Facts\n- chrony steps clock back ~9.87s at 02:00 nightly; before fix: 1,204 rejections in 02:00:00\u201302:00:16 window, `bucket_tokens` went negative (e.g. -9.8), recovering ~0.6 tokens/s.\n- Pre-fix test failures: concurrent takes granted 103 vs 100; clock-step-backwards drained bucket (elapsed = -10s \u2192 tokens dropped); eviction cleared hot \"/hot\" bucket.\n- Post-fix: all 51 tests pass (incl. new retry_after test).\n- Bench (16 threads, 2000 tenants, 4 routes, 10s): main 191,244 allow()/s, overdraw 2,817; fix 164,011/s overdraw 0; per-bucket lock cost \u2248 -14.2% throughput, p50 3.8\u00b5s, p99 24.9\u00b5s.\n- ~40x headroom: busiest host peak \u2248 4.1k req/s (March capacity review); per-bucket lock accepted.\n- Middleware: cost 10 for `/v2/batch`, else 1; Retry-After header `int(wait)+1`; 429 body includes `retry_after` rounded to 2dp.\n- `max_buckets` default 50,000; eviction previously cleared all buckets at once (reset hot tenants to full).\n- Config: capacity/refill from `settings.rl_capacity`/`rl_refill_per_sec`; plan limits in `config/plans.yaml` (ops).\n\n## OpenThreads\n- Batch cost question: Marco thinks /v2/batch should cost 25; docs say 1 token per 10 events, min 10; code flat 10 \u2014 left unchanged, flagged to Marco/Priya. Also the flat-10 formula in middleware disagrees with docs.\n- Branch not pushed; nothing deployed.\n\n## Entities\n- Priya (reports over-quota writes; batch-cost stakeholder), Marco (batch-cost stakeholder), ops (owns plan limits in config).\n- `Limiter`, `Bucket`, `_bucket()` (OrderedDict), `deficit()`; `RateLimitMiddleware` (cost 10 for /v2/batch); `tests/ratelimit/test_retry_after.py`.\n- `bench/limiter_bench.py`; `time.monotonic()`; chronyd/tidewater log path; 429 `Retry-After` header semantics (whole-second rounding)."
+    },
+    {
+      "mode": "tool-probe stream",
+      "pass": true,
+      "hops": [
+        {
+          "status": 200,
+          "latency_s": 1.41,
+          "ttft_s": 1.38,
+          "prompt_tokens": 686,
+          "completion_tokens": 92,
+          "cached_prompt_tokens": 320,
+          "finish_reason": "tool_calls",
+          "tool_calls": [
+            "read_file"
+          ],
+          "reads": [
+            {
+              "path": "ledger://\u280c\u280b\u280c\u281b",
+              "ok": true
+            }
+          ],
+          "provider": null,
+          "job_id": null,
+          "content_chars": 0,
+          "error": null,
+          "e2e_completion_tok_s": 65.3,
+          "decode_tok_s_after_first_token": 3007.9,
+          "prompt_tok_per_s_to_first_token": 265.4
+        },
+        {
+          "status": 200,
+          "latency_s": 13.12,
+          "ttft_s": 5.32,
+          "prompt_tokens": 1108,
+          "completion_tokens": 698,
+          "cached_prompt_tokens": 320,
+          "finish_reason": "stop",
+          "tool_calls": [],
+          "reads": null,
+          "provider": null,
+          "job_id": null,
+          "content_chars": 1252,
+          "error": null,
+          "e2e_completion_tok_s": 53.2,
+          "decode_tok_s_after_first_token": 89.5,
+          "prompt_tok_per_s_to_first_token": 148.1
+        }
+      ],
+      "wall_s": 14.53,
+      "digest_chars": 1252,
+      "sections_found": [
+        "Task",
+        "Decisions",
+        "Files",
+        "Facts",
+        "OpenThreads",
+        "Entities"
+      ],
+      "digest": "## Task\n- Find and fix the cause in the tidewater ingest API rate limiter for: 429s below plan limits (some tenants, around nightly NTP resync), and one tenant exceeding quota by ~3% in batch writes. Do not change plan limits in config (ops owns them).\n\n## Decisions\n- (none) \u2014 investigation just began; no fix chosen yet.\n\n## Files\n- (none)\n\n## Facts\n- Session a0618128; 3.4 deploy preceded the failures.\n- Affected host: ingest-03, 2026-11-09 ~02:00:00 UTC, chronyd[812]: clock wrong by -9.874312 s, stepped by -9.874312 s (system clock stepped backward ~9.87 s).\n- Only some tenants affected; mostly right after nightly NTP resync.\n- One tenant got ~3% more batch writes than its quota (per Priya).\n\n## OpenThreads\n- Locate the rate-limiter cause tied to the NTP clock step (e.g., timestamp reset/window miscount).\n- Fix the rate limiter; verify tenant quota enforcement (~3% overage) and 429s.\n- Do not touch config plan limits (ops owns).\n- No fix applied or verified yet.\n\n## Entities\n- tidewater ingest API \u2014 affected service, post-3.4 deploy\n- rate limiter \u2014 target of the fix\n- ingest-03 \u2014 affected host\n- chronyd[812] \u2014 NTP daemon logging the 02:00 step\n- Priya \u2014 reports the over-quota tenant\n- planet/config limits \u2014 owned by ops, read-only"
+    }
+  ],
+  "concurrency": [
+    {
+      "i": 2,
+      "status": 200,
+      "latency_s": 1.94,
+      "provider": null,
+      "completion_tokens": 64,
+      "nonempty": true
+    },
+    {
+      "i": 4,
+      "status": 200,
+      "latency_s": 1.94,
+      "provider": null,
+      "completion_tokens": 64,
+      "nonempty": true
+    },
+    {
+      "i": 3,
+      "status": 200,
+      "latency_s": 2.3,
+      "provider": null,
+      "completion_tokens": 64,
+      "nonempty": true
+    },
+    {
+      "i": 1,
+      "status": 200,
+      "latency_s": 2.47,
+      "provider": null,
+      "completion_tokens": 64,
+      "nonempty": true
+    },
+    {
+      "i": 0,
+      "status": 200,
+      "latency_s": 2.7,
+      "provider": null,
+      "completion_tokens": 64,
+      "nonempty": true
+    }
+  ]
+}

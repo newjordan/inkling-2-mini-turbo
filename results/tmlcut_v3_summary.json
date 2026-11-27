@@ -1,0 +1,37 @@
+{
+  "strat40": {
+    "n": 40,
+    "hash_num_rows": 1,
+    "strict_rows": 10,
+    "strict_tokens": 10,
+    "empty": 0,
+    "bulleted": 37,
+    "secrets": 0,
+    "non_eng_head_rows": 1,
+    "completion_tokens": 40033,
+    "reasoning_tokens": 9405,
+    "visible_tokens": 30628,
+    "total_secs": 772.62,
+    "mean_secs": 19.32,
+    "median_secs": 17.39,
+    "median_len_ratio": 0.96
+  },
+  "digests": {
+    "hnd_flight_lantern": {
+      "secs": 5.62,
+      "fin": "stop",
+      "ctok": 262,
+      "rtok": 82,
+      "bytes_out": 587,
+      "output": "Output type: build/test receipt (shell command `lantern-test`), not a log to open.\n\n- Task: `lantern`\n- Command: `cargo test -p lantern`\n- Commit: `c82a9d`\n- Result: FAILED, exit 101\n- Failing assertion: `tests/cache.rs:73` \u2014 expected 7, got 9\n- Artifact: `/tmp/lantern/report.json`\n- Source state: no source files changed after this failure\n- Required next action: inspect `tests/cache.rs:73`; do NOT claim tests passed\n\nNotes: exact assertion text not visible; do not treat 9 as a correct/passing value; failure details live in `report.json` and the test source, not in this receipt."
+    },
+    "live_40kb_compact_rs": {
+      "secs": 32.42,
+      "fin": "stop",
+      "ctok": 1525,
+      "rtok": 136,
+      "bytes_out": 4102,
+      "output": "What it is: source of `compact.rs` (`//! Transcript rendering, in-loop compaction, and auto-recall`) \u2014 the module that renders history, shrinks/ages/dedupes tool-call evidence, manages cache-stability and compaction budgets, and files reports asynchronously.\n\nScope visible (output is truncated mid-file, do not treat as complete):\n\n- Rendering: `render_transcript` (skips `TELEMETRY_MARK`/`is_warpath_message` harness lines; strips warpaths via `without_warpaths`; emits `[role] content` and `[{role} calls name] args`).\n- Elision markers: `TOOL_AGED_MARK=\"[\u2868\u2803\u2801\"`, `TOOL_DUPLICATE_MARK=\"[\u2868\u2803\u2803\"`, `TOOL_ARGUMENT_SHRINK_MARK=\"[\u2868\u2803\u2809\"`, `TOOL_EXCERPT_MARK=\" \u2014 head: \"`, `AGED_TAIL=\" \u2835\u281b]\"`, `PROTECTED_SKILL_RESULTS=8`.\n- Tool-argument shrinking: `shrink_argument_value` (rewrites \u2265`min_bytes` string leaves as `{TOOL_ARGUMENT_SHRINK_MARK} bytes={n}]`), `shrink_completed_call_payload` (only `write_file` content, `str_replace` old/new, `multi_edit` edits; commands/patches/shell/unknown preserved), `shrink_completed_tool_arguments` (keeps newest `keep_calls`; skips error/denied results and unmatched calls), `maybe_shrink_tool_arguments` (env: `ANGEL_TOOL_ARGUMENT_SHRINK` default true, `ANGEL_TOOL_ARGUMENT_KEEP_CALLS` default 4, `ANGEL_TOOL_ARGUMENT_MIN_BYTES` default 1024, min 64).\n- Protection: `protected_tool_result_indices` (latest successful `skill` \u00d78, one `todo`, one `handoff`; protocol-order, ignores errs/denials).\n- Effect aging: `effect_aging_identity` (only `Footprint::Effect`; head from `command` or fingerprint), excerpt helpers, `effect_excerpt_receipt` (`handle=hnd_\u2026` preserved from `age_receipt_for`), `strip_excerpt_receipt` (parses receipt back out; verifies `trajectory-sha256:` suffix; fails closed).\n- Aging: `age_tool_results`/`age_tool_results_measured` \u2014 first pass ages inspection results (+ optional effects) into receipts via `age_receipt_for`/`park_tool_result`, skipping protected hop window, token tail, error/denied/already-aged; second pass (`excerpt_hops`) strips excerpts from receipts >`excerpt_hops` hops back. `age_tool_results_at_boundary` appends harness marker `[{label} aged={n} dropped={n} saved={n}]` if saved > marker len (label from `d467_receipts::AGING_BOUNDARY` when `ANGEL_BOOK_CUES`).\n- Dedup: `dedupe_identical_inspection_results` (keys on epoch/identity/hash/len; effectful calls bump epoch; fail-closed on hash-collision check), `maybe_dedupe_inspection_results` (`ANGEL_TOOL_RESULT_DEDUP` default true, `ANGEL_TOOL_RESULT_DEDUP_MIN_BYTES` default 200). `tool_body` strips `book::ledger::tail_bytes`.\n- Cache-stable mode: `cache_stable_mode` default **on**; club pin `ANGEL_{up}_CACHE_STABLE`, global `ANGEL_CACHE_STABLE` via `OnceLock`; `cache_stable_global_pin_from_env` (not-test cfg).\n- Compaction budget: `compaction_budget` \u2014 `ANGEL_NO_AUTOCOMPACT=1` \u2192 0; explicit env arg wins; else `ANGEL_CONTEXT_SOFT_CAP` default `DEFAULT_CONTEXT_BUDGET_TOKENS`; angelX 333k target capped ~20% headroom; SOTA links 120k `ANGEL_SOTA_CONTEXT_BUDGET` with `ANGEL_SOTA_CACHE_BUDGET_LIFT=1` lift when byte-exact cache-capable + cache-stable (explicit SOTA budget wins; first lift per session queues a spoken notice).\n- Async reports: `file_report` (club must opt in + store live + `ANGEL_SWARM_PALACE` default on; \u226580 chars; files via `Librarian::Report`/`enqueue_memory_write`, off-thread); `report_topic` (last user ask, first line, 64 chars). `MemoryWriteJob`/queue: `MEMORY_WRITE_QUEUE_CAPACITY=8`, mpsc sync channel, `palace-writes` thread, per-job catch-unwind, reject path on full/disconnected (`reject` reports attempted, filed 0). `enqueue_memory_drawers_with_feedback`.\n- Note: file has `#[cfg(test)] include!(\"../../../../tests/cockpit/harness/compact__standalone_tests.rs\")` near the excerpt/strip section.\n\nNot visible / likely next: `compaction_budget` body is cut off at `let sota_target = env_usize(` \u2014 line ranges for that function, `maybe_age_tool_results` full body, and anything after are missing from this output; do not cite line numbers. No errors in this excerpt; truncation is the only gap."
+    }
+  }
+}

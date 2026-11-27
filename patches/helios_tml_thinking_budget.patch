@@ -1,0 +1,285 @@
+--- a/helios/src/server/request.rs
++++ b/helios/src/server/request.rs
+@@ -357,7 +357,26 @@
+             config.limits.max_sequence_tokens,
+         )?
+     };
+-    let reasoning_cut = if let Some(budget) = opts.thinking_budget {
++    let tml_no_think = tml_thinking_disabled(frontend, config, &options);
++    let tml_default_cap = if request.tools.is_empty() { 256u32 } else { 1024u32 };
++    let effective_budget = match opts.thinking_budget {
++        Some(super::inference::ThinkingBudget::Required(n)) => {
++            Some(super::inference::ThinkingBudget::Required(n))
++        }
++        Some(super::inference::ThinkingBudget::Advisory(n))
++            if tml_no_think && max_new_tokens >= 8 =>
++        {
++            let cap = u64::from((max_new_tokens / 3).clamp(1, tml_default_cap)).min(n);
++            Some(super::inference::ThinkingBudget::Advisory(cap))
++        }
++        Some(other) => Some(other),
++        None if tml_no_think && max_new_tokens >= 8 => {
++            let cap = u64::from((max_new_tokens / 3).clamp(1, tml_default_cap));
++            Some(super::inference::ThinkingBudget::Advisory(cap))
++        }
++        None => None,
++    };
++    let reasoning_cut = if let Some(budget) = effective_budget {
+         let unsupported = "thinking_token_budget is not supported by this model's reasoning format";
+         let output = output.as_ref().ok_or(unsupported)?;
+         let close = if output.content.start == crate::output::tagged::OutputStart::Content {
+@@ -370,12 +389,26 @@
+             close
+         };
+         if let Some(close) = close {
+-            (budget.tokens() < u64::from(max_new_tokens)).then(|| {
++            let after_cand = u64::from(max_new_tokens).saturating_sub(budget.tokens());
++            let close_tail = if request.tools.is_empty() && grammar.is_none() {
++                tml_text_transition_tokens(frontend, config)?
++            } else {
++                Vec::new()
++            };
++            let close_prefix = if grammar.is_none() {
++                tml_bridge_tokens(frontend, config, request.tools.is_empty(), after_cand)?
++            } else {
++                Vec::new()
++            };
++            let min_after = 1u64 + close_prefix.len() as u64 + close_tail.len() as u64;
++            (budget.tokens() + min_after <= u64::from(max_new_tokens)).then(|| {
+                 let budget = budget.tokens() as u32;
+                 let after = max_new_tokens - budget;
+                 max_new_tokens = budget;
+                 ReasoningCut {
++                    close_prefix,
+                     close,
++                    close_tail,
+                     after,
+                     output: Some(output.clone()),
+                 }
+@@ -520,18 +553,80 @@
+     Ok((normalized, raw, options))
+ }
+ 
++fn is_tml_content_headers(frontend: &Frontend, config: &ModelConfig) -> bool {
++    frontend.prompt_encoder() == crate::frontend::PromptEncoder::TmlV0
++        && config.contract.frontend.reasoning.as_ref().map(|r| r.kind)
++            == Some(crate::model::contract::ReasoningParserKind::ContentHeaders)
++}
++
++fn tml_thinking_disabled(
++    frontend: &Frontend,
++    config: &ModelConfig,
++    options: &Map<String, Value>,
++) -> bool {
++    if !is_tml_content_headers(frontend, config) {
++        return false;
++    }
++    if options.get("enable_thinking").and_then(Value::as_bool) == Some(false) {
++        return true;
++    }
++    match options.get("reasoning_effort") {
++        Some(Value::String(s)) => s.trim() == "none",
++        Some(Value::Number(n)) => n.as_f64().is_some_and(|v| v == 0.0),
++        _ => false,
++    }
++}
++
++fn tml_text_transition_tokens(frontend: &Frontend, config: &ModelConfig) -> Result<Vec<u32>> {
++    if !is_tml_content_headers(frontend, config) {
++        return Ok(Vec::new());
++    }
++    let model_tok = frontend.encode("<|message_model|>", false)?;
++    let text_tok = frontend.encode("<|content_text|>", false)?;
++    Ok(match (model_tok.as_slice(), text_tok.as_slice()) {
++        ([m], [t]) => vec![*m, *t],
++        _ => Vec::new(),
++    })
++}
++
++fn tml_bridge_tokens(
++    frontend: &Frontend,
++    config: &ModelConfig,
++    plain_text: bool,
++    after: u64,
++) -> Result<Vec<u32>> {
++    if !is_tml_content_headers(frontend, config) {
++        return Ok(Vec::new());
++    }
++    let cue = if after >= 64 {
++        if plain_text {
++            "\n\nEnough thinking. Write the final answer directly."
++        } else {
++            "\n\nEnough thinking. Act or answer now."
++        }
++    } else if after >= 16 {
++        "\nDone."
++    } else {
++        return Ok(Vec::new());
++    };
++    frontend.encode(cue, false)
++}
++
+ pub(super) fn thinking_budget_close(
+     frontend: &Frontend,
+     config: &ModelConfig,
+     start: crate::output::tagged::OutputStart,
+ ) -> Result<Option<u32>> {
+     use crate::output::tagged::OutputStart;
+-    if !matches!(start, OutputStart::Reasoning | OutputStart::Content) {
+-        return Ok(None);
+-    }
+     let Some(syntax) = &config.contract.frontend.reasoning else {
+         return Ok(None);
+     };
++    let supported_start = matches!(start, OutputStart::Reasoning | OutputStart::Content)
++        || (start == OutputStart::RecipientFrame
++            && syntax.kind == crate::model::contract::ReasoningParserKind::ContentHeaders);
++    if !supported_start {
++        return Ok(None);
++    }
+     let close = frontend.encode(&syntax.close, false)?;
+     Ok(match close.as_slice() {
+         [close] => Some(*close),
+--- a/helios/src/server/runtime.rs
++++ b/helios/src/server/runtime.rs
+@@ -48,7 +48,12 @@
+ 
+ #[derive(Clone)]
+ pub struct ReasoningCut {
++    /// Optional bridge tokens injected inside reasoning right before `close`
++    /// to prevent mid-clause / mid-quote continuation bleed.
++    pub close_prefix: Vec<u32>,
+     pub close: u32,
++    /// Optional follow-on control tokens injected after `close` (e.g. TMLv0 `<|message_model|><|content_text|>`).
++    pub close_tail: Vec<u32>,
+     /// Output tokens available after the budget pass.
+     pub after: u32,
+     pub output: Option<crate::output::OutputConfig>,
+@@ -1905,26 +1910,46 @@
+                                 .is_none_or(|grammar| grammar.allows(cut.close));
+                             let forced =
+                                 request.reasoning.take().unwrap().reasoning_open() && close_allowed;
+-                            let abandon = forced
+-                                && match request
+-                                    .close_reasoning(cut.close, &self.config.eos_token_ids)
+-                                {
+-                                    Ok(stopped) => {
+-                                        budget_stop = stopped;
+-                                        false
++                            let mut injected: Vec<u32> = Vec::new();
++                            let mut abandon = false;
++                            if forced {
++                                let needed = 1 + cut.close_prefix.len() + cut.close_tail.len();
++                                let mut seq = Vec::with_capacity(needed);
++                                if (needed as u32) <= cut.after {
++                                    seq.extend_from_slice(&cut.close_prefix);
++                                }
++                                seq.push(cut.close);
++                                for &tok in &cut.close_tail {
++                                    if (seq.len() as u32) < cut.after {
++                                        seq.push(tok);
+                                     }
+-                                    Err(error) => {
+-                                        request.incoming.fail(error);
+-                                        true
++                                }
++                                for tok in seq {
++                                    match request.close_reasoning(tok, &self.config.eos_token_ids) {
++                                        Ok(stopped) => {
++                                            injected.push(tok);
++                                            if stopped {
++                                                budget_stop = true;
++                                                break;
++                                            }
++                                        }
++                                        Err(error) => {
++                                            request.incoming.fail(error);
++                                            abandon = true;
++                                            break;
++                                        }
+                                     }
+-                                };
++                                }
++                            }
+                             if forced && !abandon {
+-                                self.scheduler
+-                                    .record_decoded_token(request.request, cut.close)?;
++                                for &tok in &injected {
++                                    self.scheduler
++                                        .record_decoded_token(request.request, tok)?;
++                                }
+                                 self.metrics
+                                     .reasoning_budget_cuts
+                                     .fetch_add(1, Ordering::Relaxed);
+-                                self.metrics.progress(0, 1, 0, 0, 0, 0);
++                                self.metrics.progress(0, injected.len(), 0, 0, 0, 0);
+                             }
+                             if !abandon && request.incoming.cancelled.load(Ordering::Acquire) {
+                                 continue;
+@@ -1936,13 +1961,9 @@
+                                 progress = true;
+                                 continue;
+                             }
+-                            let remaining = cut.after - u32::from(forced);
++                            let remaining = cut.after.saturating_sub(injected.len() as u32);
+                             if remaining > 0 && !budget_stop {
+-                                let appended = if forced {
+-                                    std::slice::from_ref(&cut.close)
+-                                } else {
+-                                    &[]
+-                                };
++                                let appended: &[u32] = if forced { &injected } else { &[] };
+                                 self.park(slot, appended, remaining)?;
+                                 progress = true;
+                                 continue;
+@@ -2058,6 +2079,29 @@
+         let handle = self.active[slot].as_ref().unwrap().request;
+         let live = self.scheduler.request(handle)?;
+         let mut tokens = live.tokens().to_vec();
++        if !appended.is_empty() && tokens.len() > live.prompt_tokens {
++            let gen_len = tokens.len() - live.prompt_tokens;
++            let win_start = tokens.len().saturating_sub(8).max(live.prompt_tokens);
++            if self
++                .frontend
++                .decode(&tokens[win_start..], false)
++                .is_ok_and(|s| s.ends_with('\u{FFFD}'))
++            {
++                let max_trim = 3usize.min(gen_len.saturating_sub(1));
++                for trim in 1..=max_trim {
++                    let end = tokens.len() - trim;
++                    if end > win_start
++                        && self
++                            .frontend
++                            .decode(&tokens[win_start..end], false)
++                            .is_ok_and(|s| !s.ends_with('\u{FFFD}'))
++                    {
++                        tokens.truncate(end);
++                        break;
++                    }
++                }
++            }
++        }
+         tokens.extend_from_slice(appended);
+         let decoded_sequence = live.decoded_sequence;
+         let (generated, prompt_tokens, reused) = (
+@@ -3244,7 +3288,7 @@
+         prompt.max_new_tokens = 1_000_000;
+         assert_eq!(prompt.output_event_capacity(128, false).unwrap(), 1_000_003);
+         assert_eq!(prompt.output_event_capacity(128, true).unwrap(), 2_000_003);
+-        prompt.reasoning_cut = Some(ReasoningCut { close: 8, after: 20, output: None });
++        prompt.reasoning_cut = Some(ReasoningCut { close_prefix: Vec::new(), close: 8, close_tail: Vec::new(), after: 20, output: None });
+         prompt.prompt_logprobs = true;
+         assert_eq!(prompt.output_event_capacity(128, true).unwrap(), 2_000_044);
+         prompt.max_new_tokens = 0;
+--- a/helios/src/server/runtime/phase_tests.rs
++++ b/helios/src/server/runtime/phase_tests.rs
+@@ -412,7 +412,9 @@
+         terminal_markers: vec![],
+     });
+     ReasoningCut {
++        close_prefix: Vec::new(),
+         close,
++        close_tail: Vec::new(),
+         after,
+         output: Some(crate::output::OutputConfig {
+             syntax,
